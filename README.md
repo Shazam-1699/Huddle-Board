@@ -5,7 +5,8 @@ A live, collaborative Kanban board — join with a name and a shared code, and s
 Built to demonstrate WebSocket/real-time engineering and frontend execution, not to be a full project management tool. Scope is intentionally narrow: one board per code, no accounts, no permissions.
 
 **Live demo:** https://client-zeta-drab.vercel.app/board/DEMO
-**Demo GIF:** _add screen recording here_
+
+![Demo: a second user joins, moves their cursor, adds a card, edits it, and moves it to In Progress — all syncing live](docs/demo.gif)
 
 > The backend runs on Render's free tier, which spins down after 15 minutes idle — the first load after a quiet period can take 30-60s to wake up.
 
