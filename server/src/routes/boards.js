@@ -18,10 +18,7 @@ router.get("/:code", async (req, res) => {
   }
 
   try {
-    let board = await Board.findOne({ code });
-    if (!board) {
-      board = await Board.createWithDefaults(code);
-    }
+    const board = await Board.findOrCreate(code);
     res.json(board);
   } catch (err) {
     console.error("GET /api/boards/:code failed", err);

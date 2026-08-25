@@ -124,8 +124,14 @@ export function useBoardSocket(code, userName) {
     socket.on("cursor:moved", onCursorMoved);
     socket.on("card:editing", onCardEditing);
 
+    let cancelled = false;
+
     socket.connect();
     socket.emit("join-board", { code, userName }, (res) => {
+      // Guards against React StrictMode's mount/cleanup/remount in dev: the
+      // first mount's join-board can still resolve after its own cleanup
+      // already fired (e.g. a second, real join-board raced ahead of it).
+      if (cancelled) return;
       if (res?.error) {
         setError(new Error(res.error));
       } else {
@@ -137,6 +143,7 @@ export function useBoardSocket(code, userName) {
     });
 
     return () => {
+      cancelled = true;
       socket.off("card:created", onCardCreated);
       socket.off("card:moved", onCardMoved);
       socket.off("card:updated", onCardUpdated);
@@ -154,7 +161,10 @@ export function useBoardSocket(code, userName) {
 
   function createCard(columnId, title, description = "", onCreated) {
     const tempId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const optimisticCard = { _id: tempId, title, description, order: 0 };
+    // clientKey stays the tempId even after _id is swapped for the real one,
+    // so the card keeps one stable React key instead of unmounting/remounting
+    // (which would otherwise crossfade a duplicate-looking card in and out).
+    const optimisticCard = { _id: tempId, clientKey: tempId, title, description, order: 0 };
     setBoard((prev) =>
       prev ? { ...prev, columns: withCardInColumn(prev.columns, columnId, (cards) => [...cards, optimisticCard]) } : prev
     );

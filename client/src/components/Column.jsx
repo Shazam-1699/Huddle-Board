@@ -29,10 +29,10 @@ export function Column({ column, onCardClick, onAddCard, editingByCard }) {
 
       <div ref={setNodeRef} className="flex min-h-[80px] flex-1 flex-col gap-2">
         <SortableContext items={cardIds} strategy={verticalListSortingStrategy}>
-          <AnimatePresence initial={false}>
+          <AnimatePresence initial={false} mode="popLayout">
             {column.cards.map((card, index) => (
               <BoardCard
-                key={card._id}
+                key={card.clientKey || card._id}
                 card={card}
                 columnId={column._id}
                 cardIndex={index}

@@ -30,7 +30,7 @@ export function BoardCard({ card, columnId, cardIndex, onClick, editor }) {
           "relative w-full rounded-lg border border-border bg-surface-raised p-3 text-left shadow-sm transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
           isDragging && "ring-2 ring-accent"
         )}
-        style={editor ? { boxShadow: `0 0 0 2px ${editor.color}` } : undefined}
+        style={{ boxShadow: editor ? `0 0 0 2px ${editor.color}` : "none" }}
       >
         <p className="text-sm font-medium text-text">{card.title}</p>
         {card.description && (

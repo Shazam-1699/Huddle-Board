@@ -41,4 +41,18 @@ boardSchema.statics.createWithDefaults = function (code) {
   });
 };
 
+// Concurrent first-joiners can both miss the findOne and both try to create
+// the same new code; the loser of that race just re-fetches instead of
+// erroring, since the board now exists either way.
+boardSchema.statics.findOrCreate = async function (code) {
+  const existing = await this.findOne({ code });
+  if (existing) return existing;
+  try {
+    return await this.createWithDefaults(code);
+  } catch (err) {
+    if (err.code === 11000) return this.findOne({ code });
+    throw err;
+  }
+};
+
 export const Board = mongoose.model("Board", boardSchema);

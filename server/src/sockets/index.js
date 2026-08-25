@@ -65,10 +65,7 @@ export function registerSocketHandlers(io) {
           return callback?.({ error: "Board code is required" });
         }
 
-        let board = await Board.findOne({ code: normalizedCode });
-        if (!board) {
-          board = await Board.createWithDefaults(normalizedCode);
-        }
+        const board = await Board.findOrCreate(normalizedCode);
 
         joinedCode = normalizedCode;
         socket.join(normalizedCode);

@@ -54,24 +54,25 @@ export function BoardView() {
     setRedoStack([]);
   }
 
+  // undo/redo perform their side effect (a real socket emit) as a plain
+  // statement in the event handler, never inside a setState updater - React
+  // may invoke an updater function more than once for a single state update
+  // (StrictMode does this deliberately in dev to catch impure updaters), so
+  // a side effect placed there can fire multiple times for one click.
   function undo() {
-    setUndoStack((s) => {
-      if (s.length === 0) return s;
-      const entry = s[s.length - 1];
-      entry.undo();
-      setRedoStack((r) => [...r, entry]);
-      return s.slice(0, -1);
-    });
+    if (undoStack.length === 0) return;
+    const entry = undoStack[undoStack.length - 1];
+    setUndoStack(undoStack.slice(0, -1));
+    setRedoStack([...redoStack, entry]);
+    entry.undo();
   }
 
   function redo() {
-    setRedoStack((s) => {
-      if (s.length === 0) return s;
-      const entry = s[s.length - 1];
-      entry.redo();
-      setUndoStack((u) => [...u, entry]);
-      return s.slice(0, -1);
-    });
+    if (redoStack.length === 0) return;
+    const entry = redoStack[redoStack.length - 1];
+    setRedoStack(redoStack.slice(0, -1));
+    setUndoStack([...undoStack, entry]);
+    entry.redo();
   }
 
   function handleDragEnd(event) {
