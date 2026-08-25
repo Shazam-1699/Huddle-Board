@@ -6,7 +6,7 @@ import { BoardCard } from "./BoardCard";
 import { EmptyState } from "./EmptyState";
 import { Button } from "./ui/Button";
 
-export function Column({ column, onCardClick, onAddCard }) {
+export function Column({ column, onCardClick, onAddCard, editingByCard }) {
   const { setNodeRef } = useDroppable({ id: column._id });
   const cardIds = column.cards.map((c) => c._id);
 
@@ -30,8 +30,15 @@ export function Column({ column, onCardClick, onAddCard }) {
       <div ref={setNodeRef} className="flex min-h-[80px] flex-1 flex-col gap-2">
         <SortableContext items={cardIds} strategy={verticalListSortingStrategy}>
           <AnimatePresence initial={false}>
-            {column.cards.map((card) => (
-              <BoardCard key={card._id} card={card} onClick={() => onCardClick(column._id, card)} />
+            {column.cards.map((card, index) => (
+              <BoardCard
+                key={card._id}
+                card={card}
+                columnId={column._id}
+                cardIndex={index}
+                onClick={() => onCardClick(column._id, card)}
+                editor={editingByCard?.[card._id]}
+              />
             ))}
           </AnimatePresence>
         </SortableContext>

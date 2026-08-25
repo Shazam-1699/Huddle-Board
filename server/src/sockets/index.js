@@ -3,6 +3,10 @@ import { Board } from "../models/Board.js";
 // boardCode -> Map<socketId, { name, color }>
 const presence = new Map();
 
+// boardCode -> Array<{ id, message, timestamp }>, most recent last, capped
+const activityLogs = new Map();
+const MAX_ACTIVITY_ENTRIES = 50;
+
 const AVATAR_COLORS = [
   "#F97362", "#4C9F70", "#4A7CF6", "#E0A93C",
   "#B368D9", "#38B6C7", "#E0637A", "#7C9E4C",
@@ -26,9 +30,33 @@ function presenceList(boardCode) {
   }));
 }
 
+function getActivityLog(boardCode) {
+  if (!activityLogs.has(boardCode)) {
+    activityLogs.set(boardCode, []);
+  }
+  return activityLogs.get(boardCode);
+}
+
+function recordActivity(io, boardCode, message) {
+  const log = getActivityLog(boardCode);
+  const entry = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    message,
+    timestamp: Date.now(),
+  };
+  log.push(entry);
+  if (log.length > MAX_ACTIVITY_ENTRIES) log.splice(0, log.length - MAX_ACTIVITY_ENTRIES);
+  io.to(boardCode).emit("activity:new", entry);
+}
+
 export function registerSocketHandlers(io) {
   io.on("connection", (socket) => {
     let joinedCode = null;
+
+    function actorName() {
+      if (!joinedCode) return "Someone";
+      return getRoomPresence(joinedCode).get(socket.id)?.name || "Someone";
+    }
 
     socket.on("join-board", async ({ code, userName }, callback) => {
       try {
@@ -50,7 +78,11 @@ export function registerSocketHandlers(io) {
         const name = String(userName || "Anonymous").trim().slice(0, 40) || "Anonymous";
         room.set(socket.id, { name, color });
 
-        callback?.({ board, presence: presenceList(normalizedCode) });
+        callback?.({
+          board,
+          presence: presenceList(normalizedCode),
+          activity: getActivityLog(normalizedCode),
+        });
 
         socket.to(normalizedCode).emit("user:joined", {
           socketId: socket.id,
@@ -82,6 +114,7 @@ export function registerSocketHandlers(io) {
         const card = column.cards[column.cards.length - 1];
         callback?.({ card, columnId });
         socket.to(board.code).emit("card:created", { columnId, card });
+        recordActivity(io, board.code, `${actorName()} added "${card.title}" to ${column.name}`);
       } catch (err) {
         console.error("card:create failed", err);
         callback?.({ error: "Failed to create card" });
@@ -108,6 +141,9 @@ export function registerSocketHandlers(io) {
 
         callback?.({ ok: true });
         socket.to(board.code).emit("card:moved", { cardId, fromColumnId, toColumnId, newIndex: insertAt });
+        if (fromColumnId !== toColumnId) {
+          recordActivity(io, board.code, `${actorName()} moved "${card.title}" to ${toColumn.name}`);
+        }
       } catch (err) {
         console.error("card:move failed", err);
         callback?.({ error: "Failed to move card" });
@@ -126,6 +162,7 @@ export function registerSocketHandlers(io) {
 
         callback?.({ ok: true });
         socket.to(board.code).emit("card:updated", { cardId, updates });
+        recordActivity(io, board.code, `${actorName()} edited "${card.title}"`);
       } catch (err) {
         console.error("card:update failed", err);
         callback?.({ error: "Failed to update card" });
@@ -138,16 +175,41 @@ export function registerSocketHandlers(io) {
         const column = board?.columns.find((col) => col.cards.some((c) => c._id.toString() === cardId));
         if (!column) return callback?.({ error: "Card not found" });
 
+        const card = column.cards.id(cardId);
+        const title = card.title;
         column.cards.pull(cardId);
         column.cards.forEach((c, i) => (c.order = i));
         await board.save();
 
         callback?.({ ok: true });
         socket.to(board.code).emit("card:deleted", { cardId });
+        recordActivity(io, board.code, `${actorName()} deleted "${title}"`);
       } catch (err) {
         console.error("card:delete failed", err);
         callback?.({ error: "Failed to delete card" });
       }
+    });
+
+    socket.on("cursor:move", ({ boardCode, x, y }) => {
+      const code = normalize(boardCode) || joinedCode;
+      if (!code) return;
+      const user = getRoomPresence(code).get(socket.id);
+      if (!user) return;
+      socket.to(code).emit("cursor:moved", { socketId: socket.id, x, y, color: user.color, name: user.name });
+    });
+
+    socket.on("card:editing", ({ boardCode, cardId, editing }) => {
+      const code = normalize(boardCode) || joinedCode;
+      if (!code) return;
+      const user = getRoomPresence(code).get(socket.id);
+      if (!user) return;
+      socket.to(code).emit("card:editing", {
+        socketId: socket.id,
+        cardId,
+        editing,
+        name: user.name,
+        color: user.color,
+      });
     });
 
     socket.on("leave-board", ({ boardCode }) => {

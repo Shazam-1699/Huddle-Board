@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { getSocket } from "../lib/socket";
 
+const CURSOR_THROTTLE_MS = 50;
+const MAX_ACTIVITY_ENTRIES = 50;
+
 function withCardInColumn(columns, columnId, updater) {
   return columns.map((col) => (col._id === columnId ? { ...col, cards: updater(col.cards) } : col));
 }
@@ -16,12 +19,28 @@ function updateCardEverywhere(columns, cardId, updates) {
   }));
 }
 
+function spliceCardBetweenColumns(columns, cardId, fromColumnId, toColumnId, newIndex) {
+  const next = columns.map((col) => ({ ...col, cards: [...col.cards] }));
+  const fromCol = next.find((c) => c._id === fromColumnId);
+  const toCol = next.find((c) => c._id === toColumnId);
+  if (!fromCol || !toCol) return columns;
+  const idx = fromCol.cards.findIndex((c) => c._id === cardId);
+  if (idx === -1) return columns;
+  const [card] = fromCol.cards.splice(idx, 1);
+  toCol.cards.splice(Math.max(0, Math.min(newIndex, toCol.cards.length)), 0, card);
+  return next;
+}
+
 export function useBoardSocket(code, userName) {
   const [board, setBoard] = useState(null);
   const [presence, setPresence] = useState([]);
+  const [activity, setActivity] = useState([]);
+  const [cursors, setCursors] = useState({});
+  const [editingByCard, setEditingByCard] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const socketRef = useRef(null);
+  const lastCursorSentRef = useRef(0);
 
   useEffect(() => {
     const socket = getSocket();
@@ -36,18 +55,9 @@ export function useBoardSocket(code, userName) {
     }
 
     function onCardMoved({ cardId, fromColumnId, toColumnId, newIndex }) {
-      setBoard((prev) => {
-        if (!prev) return prev;
-        const columns = prev.columns.map((col) => ({ ...col, cards: [...col.cards] }));
-        const fromCol = columns.find((c) => c._id === fromColumnId);
-        const toCol = columns.find((c) => c._id === toColumnId);
-        if (!fromCol || !toCol) return prev;
-        const idx = fromCol.cards.findIndex((c) => c._id === cardId);
-        if (idx === -1) return prev;
-        const [card] = fromCol.cards.splice(idx, 1);
-        toCol.cards.splice(Math.max(0, Math.min(newIndex, toCol.cards.length)), 0, card);
-        return { ...prev, columns };
-      });
+      setBoard((prev) =>
+        prev ? { ...prev, columns: spliceCardBetweenColumns(prev.columns, cardId, fromColumnId, toColumnId, newIndex) } : prev
+      );
     }
 
     function onCardUpdated({ cardId, updates }) {
@@ -64,6 +74,44 @@ export function useBoardSocket(code, userName) {
 
     function onUserLeft({ socketId }) {
       setPresence((prev) => prev.filter((u) => u.socketId !== socketId));
+      setCursors((prev) => {
+        if (!(socketId in prev)) return prev;
+        const next = { ...prev };
+        delete next[socketId];
+        return next;
+      });
+      setEditingByCard((prev) => {
+        const next = {};
+        let changed = false;
+        for (const [cardId, editor] of Object.entries(prev)) {
+          if (editor.socketId === socketId) {
+            changed = true;
+          } else {
+            next[cardId] = editor;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+
+    function onActivityNew(entry) {
+      setActivity((prev) => [...prev, entry].slice(-MAX_ACTIVITY_ENTRIES));
+    }
+
+    function onCursorMoved({ socketId, x, y, color, name }) {
+      setCursors((prev) => ({ ...prev, [socketId]: { x, y, color, name } }));
+    }
+
+    function onCardEditing({ socketId, cardId, editing, name, color }) {
+      setEditingByCard((prev) => {
+        const next = { ...prev };
+        if (editing) {
+          next[cardId] = { socketId, name, color };
+        } else if (next[cardId]?.socketId === socketId) {
+          delete next[cardId];
+        }
+        return next;
+      });
     }
 
     socket.on("card:created", onCardCreated);
@@ -72,6 +120,9 @@ export function useBoardSocket(code, userName) {
     socket.on("card:deleted", onCardDeleted);
     socket.on("user:joined", onUserJoined);
     socket.on("user:left", onUserLeft);
+    socket.on("activity:new", onActivityNew);
+    socket.on("cursor:moved", onCursorMoved);
+    socket.on("card:editing", onCardEditing);
 
     socket.connect();
     socket.emit("join-board", { code, userName }, (res) => {
@@ -80,6 +131,7 @@ export function useBoardSocket(code, userName) {
       } else {
         setBoard(res.board);
         setPresence(res.presence || []);
+        setActivity(res.activity || []);
       }
       setLoading(false);
     });
@@ -91,13 +143,16 @@ export function useBoardSocket(code, userName) {
       socket.off("card:deleted", onCardDeleted);
       socket.off("user:joined", onUserJoined);
       socket.off("user:left", onUserLeft);
+      socket.off("activity:new", onActivityNew);
+      socket.off("cursor:moved", onCursorMoved);
+      socket.off("card:editing", onCardEditing);
       socket.emit("leave-board", { boardCode: code });
       socket.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code]);
 
-  function createCard(columnId, title, description = "") {
+  function createCard(columnId, title, description = "", onCreated) {
     const tempId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const optimisticCard = { _id: tempId, title, description, order: 0 };
     setBoard((prev) =>
@@ -111,6 +166,7 @@ export function useBoardSocket(code, userName) {
       setBoard((prev) =>
         prev ? { ...prev, columns: updateCardEverywhere(prev.columns, tempId, res.card) } : prev
       );
+      onCreated?.(res.card);
     });
   }
 
@@ -125,20 +181,37 @@ export function useBoardSocket(code, userName) {
   }
 
   function moveCard(cardId, fromColumnId, toColumnId, newIndex) {
-    setBoard((prev) => {
-      if (!prev) return prev;
-      const columns = prev.columns.map((col) => ({ ...col, cards: [...col.cards] }));
-      const fromCol = columns.find((c) => c._id === fromColumnId);
-      const toCol = columns.find((c) => c._id === toColumnId);
-      if (!fromCol || !toCol) return prev;
-      const idx = fromCol.cards.findIndex((c) => c._id === cardId);
-      if (idx === -1) return prev;
-      const [card] = fromCol.cards.splice(idx, 1);
-      toCol.cards.splice(newIndex, 0, card);
-      return { ...prev, columns };
-    });
+    setBoard((prev) =>
+      prev ? { ...prev, columns: spliceCardBetweenColumns(prev.columns, cardId, fromColumnId, toColumnId, newIndex) } : prev
+    );
     socketRef.current.emit("card:move", { boardCode: code, cardId, fromColumnId, toColumnId, newIndex });
   }
 
-  return { board, setBoard, presence, loading, error, createCard, updateCard, deleteCard, moveCard };
+  function moveCursor(x, y) {
+    const now = Date.now();
+    if (now - lastCursorSentRef.current < CURSOR_THROTTLE_MS) return;
+    lastCursorSentRef.current = now;
+    socketRef.current?.emit("cursor:move", { boardCode: code, x, y });
+  }
+
+  function setEditingCard(cardId, editing) {
+    socketRef.current?.emit("card:editing", { boardCode: code, cardId, editing });
+  }
+
+  return {
+    board,
+    setBoard,
+    presence,
+    activity,
+    cursors,
+    editingByCard,
+    loading,
+    error,
+    createCard,
+    updateCard,
+    deleteCard,
+    moveCard,
+    moveCursor,
+    setEditingCard,
+  };
 }
